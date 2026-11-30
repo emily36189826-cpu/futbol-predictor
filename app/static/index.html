@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1220" />
+  <title>Fútbol Predictor · Agente Estadístico</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>Fútbol Predictor</h1>
+          <p class="subtitle">Modelo Poisson · Últimos 10 juegos + H2H + Contexto</p>
+        </div>
+      </div>
+      <span class="badge-mode" id="modeBadge">Fase 2 · Verificando...</span>
+    </div>
+
+    <nav class="container nav-tabs" aria-label="Secciones principales">
+      <button class="tab-btn active" data-tab="best-bets">Mejores Apuestas</button>
+      <button class="tab-btn" data-tab="custom-analyzer">Analizar Partido</button>
+      <button class="tab-btn" data-tab="history">Historial</button>
+    </nav>
+  </header>
+
+  <main class="container main-content">
+    <!-- TAB 1: MEJORES APUESTAS -->
+    <section id="tab-best-bets" class="tab-panel active">
+      <div class="sync-bar card">
+        <div class="sync-controls">
+          <div class="filter-group">
+            <label for="syncLeagueSelect">Sincronizar liga con APIs reales</label>
+            <select id="syncLeagueSelect">
+              <option value="PD">LaLiga (España)</option>
+              <option value="PL">Premier League (Inglaterra)</option>
+              <option value="BL1">Bundesliga (Alemania)</option>
+              <option value="SA">Serie A (Italia)</option>
+              <option value="CL">Champions League (Europa)</option>
+            </select>
+          </div>
+          <button type="button" class="btn-sync" id="syncBtn">Sincronizar datos reales</button>
+        </div>
+        <div class="muted sync-status" id="syncStatus">
+          Usa este botón para traer partidos, últimos 10 juegos, H2H, cuotas y noticias reales sin gastar cuota de más.
+        </div>
+      </div>
+
+      <div class="filters-bar">
+        <div class="filter-group">
+          <label for="leagueFilter">Liga</label>
+          <select id="leagueFilter">
+            <option value="">Todas las ligas</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="marketFilter">Mercado</label>
+          <select id="marketFilter">
+            <option value="">Todos los mercados</option>
+            <option value="1X2">1X2 (Ganador)</option>
+            <option value="Doble Oportunidad">Doble Oportunidad</option>
+            <option value="Goles">Goles (Over/Under 2.5)</option>
+            <option value="Ambos Anotan">Ambos Anotan (BTTS)</option>
+          </select>
+        </div>
+      </div>
+
+      <h2 class="section-title">Top opciones de apuesta</h2>
+      <div id="bestPicksGrid" class="cards-grid"></div>
+
+      <h2 class="section-title">Partidos analizados de la jornada</h2>
+      <div id="fixturesGrid" class="fixtures-grid"></div>
+    </section>
+
+    <!-- TAB 2: ANALIZAR OTRO PARTIDO -->
+    <section id="tab-custom-analyzer" class="tab-panel">
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h2>Analizar cualquier partido</h2>
+            <p class="muted">Ideal para Copa Libertadores, Copa América u otra liga.</p>
+          </div>
+          <button type="button" class="btn-secondary" id="fillPresetBtn">Cargar ejemplo rápido</button>
+        </div>
+
+        <form id="customForm" class="custom-form">
+          <div class="form-grid-3">
+            <div class="field">
+              <label for="customLeague">Liga / Torneo</label>
+              <input id="customLeague" type="text" placeholder="Ej. Copa Libertadores" required />
+            </div>
+            <div class="field">
+              <label for="customHome">Equipo Local</label>
+              <input id="customHome" type="text" placeholder="Ej. Palmeiras" required />
+            </div>
+            <div class="field">
+              <label for="customAway">Equipo Visita</label>
+              <input id="customAway" type="text" placeholder="Ej. Boca Juniors" required />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="homeScores">Últimos 10 juegos del Local (marcadores separados por coma, goles a favor primero)</label>
+              <textarea id="homeScores" rows="2" placeholder="Ej: 2-1, 1-0, 3-1, 0-0, 2-0, 1-1, 2-1, 3-0, 1-2, 2-0" required></textarea>
+            </div>
+            <div class="field">
+              <label for="awayScores">Últimos 10 juegos de la Visita (goles a favor primero)</label>
+              <textarea id="awayScores" rows="2" placeholder="Ej: 1-0, 0-1, 2-2, 1-1, 2-0, 0-0, 1-2, 1-0, 2-1, 1-1" required></textarea>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="h2hScores">Historial directo H2H (opcional, goles Local-Visita actual)</label>
+              <input id="h2hScores" type="text" placeholder="Ej: 2-1, 1-1, 0-0" />
+            </div>
+            <div class="field">
+              <label for="newsImpact">Contexto de noticias / bajas</label>
+              <select id="newsImpact">
+                <option value="0,0">Sin bajas relevantes (Neutro)</option>
+                <option value="-0.18,0">Baja ofensiva clave en Local (-0.18 xG)</option>
+                <option value="0,-0.18">Baja ofensiva clave en Visita (-0.18 xG)</option>
+                <option value="0.15,0.10">Equipos completos / ritmo ofensivo (+xG)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="newsNote">Nota de noticias / lesiones (opcional)</label>
+            <input id="newsNote" type="text" placeholder="Ej. Delantero titular suspendido" />
+          </div>
+
+          <details class="odds-box">
+            <summary>Ingresar cuotas de casa de apuestas (opcional, para calcular Value / Edge)</summary>
+            <div class="odds-grid">
+              <div class="field"><label for="oddHome">Cuota 1 (Local)</label><input id="oddHome" type="number" step="0.01" min="1.01" placeholder="1.85" /></div>
+              <div class="field"><label for="oddDraw">Cuota X (Empate)</label><input id="oddDraw" type="number" step="0.01" min="1.01" placeholder="3.40" /></div>
+              <div class="field"><label for="oddAway">Cuota 2 (Visita)</label><input id="oddAway" type="number" step="0.01" min="1.01" placeholder="4.20" /></div>
+              <div class="field"><label for="oddOver25">Cuota Más 2.5</label><input id="oddOver25" type="number" step="0.01" min="1.01" placeholder="1.95" /></div>
+              <div class="field"><label for="oddUnder25">Cuota Menos 2.5</label><input id="oddUnder25" type="number" step="0.01" min="1.01" placeholder="1.85" /></div>
+              <div class="field"><label for="oddBttsYes">Cuota Ambos Anotan Sí</label><input id="oddBttsYes" type="number" step="0.01" min="1.01" placeholder="1.88" /></div>
+            </div>
+          </details>
+
+          <button type="submit" class="btn-primary">Calcular Pronóstico</button>
+        </form>
+      </div>
+
+      <div id="customResult" class="custom-result hidden"></div>
+    </section>
+
+    <!-- TAB 3: HISTORIAL -->
+    <section id="tab-history" class="tab-panel">
+      <div class="kpi-grid" id="historyKpis"></div>
+      <div id="historyList" class="history-list"></div>
+    </section>
+  </main>
+
+  <!-- MODAL DETALLE DE PARTIDO -->
+  <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <span class="pill-league" id="modalLeague"></span>
+          <h2 id="modalTitle"></h2>
+        </div>
+        <button class="btn-close" id="closeModalBtn" aria-label="Cerrar">&times;</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
