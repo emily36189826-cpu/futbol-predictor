@@ -16,7 +16,7 @@ class FootballDataError(Exception):
 
 
 class FootballDataClient:
-    """Thin async/sync httpx client for football-data.org v4."""
+    """Thin httpx client for football-data.org v4."""
 
     def __init__(self, api_key: str, timeout: float = 15.0) -> None:
         self.api_key = api_key
@@ -35,19 +35,31 @@ class FootballDataClient:
             raise FootballDataError(f"Error HTTP {resp.status_code} en football-data.org.")
         return resp.json()
 
-    def fetch_upcoming_matches(self, league_code: str, days_ahead: int = 7, limit: int = 6) -> list[dict[str, Any]]:
-        """Fetch upcoming fixtures for a league code (PD, PL, BL1, SA, CL)."""
-        if league_code not in AUTO_LEAGUES:
-            return []
-
+    def fetch_upcoming_matches(
+        self,
+        league_code: str | None = "ALL",
+        days_ahead: int = 3,
+        limit: int = 12,
+    ) -> list[dict[str, Any]]:
+        """Fetch upcoming fixtures for all auto leagues in 1 call, or a single league."""
         today = date.today()
         end_date = today + timedelta(days=days_ahead)
+
+        if league_code and league_code != "ALL":
+            if league_code not in AUTO_LEAGUES:
+                return []
+            path = f"/competitions/{league_code}/matches"
+            params = {"dateFrom": today.isoformat(), "dateTo": end_date.isoformat()}
+        else:
+            path = "/matches"
+            params = {
+                "competitions": ",".join(sorted(AUTO_LEAGUES)),
+                "dateFrom": today.isoformat(),
+                "dateTo": end_date.isoformat(),
+            }
+
         with httpx.Client() as client:
-            data = self._get(
-                client,
-                f"/competitions/{league_code}/matches",
-                params={"dateFrom": today.isoformat(), "dateTo": end_date.isoformat()},
-            )
+            data = self._get(client, path, params=params)
 
         matches = [
             m
@@ -56,6 +68,7 @@ class FootballDataClient:
             and m.get("homeTeam", {}).get("id")
             and m.get("awayTeam", {}).get("id")
         ]
+        matches.sort(key=lambda m: m.get("utcDate", ""))
         return matches[:limit]
 
     def fetch_team_last_10(self, team_id: int) -> list[dict[str, Any]]:
@@ -68,7 +81,6 @@ class FootballDataClient:
             )
 
         normalized: list[dict[str, Any]] = []
-        # API returns oldest->newest or newest->oldest depending on endpoint; sort newest first
         raw_matches = sorted(
             data.get("matches", []),
             key=lambda m: m.get("utcDate", ""),

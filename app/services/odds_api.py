@@ -1,4 +1,4 @@
-"""Client for The Odds API v4."""
+"""Client for The Odds API v4 with team alias normalization."""
 
 from __future__ import annotations
 
@@ -19,13 +19,53 @@ LEAGUE_SPORT_KEYS: dict[str, str] = {
     "CL": "soccer_uefa_champions_league",
 }
 
+TEAM_ALIASES: dict[str, str] = {
+    "barca": "barcelona",
+    "fc barcelona": "barcelona",
+    "atleti": "atletico madrid",
+    "atletico": "atletico madrid",
+    "club atletico de madrid": "atletico madrid",
+    "deportivo alaves": "alaves",
+    "rcd espanyol de barcelona": "espanyol",
+    "athletic": "athletic bilbao",
+    "athletic club": "athletic bilbao",
+    "real betis balompie": "real betis",
+    "betis": "real betis",
+    "celta": "celta vigo",
+    "rc celta de vigo": "celta vigo",
+    "man united": "manchester united",
+    "man utd": "manchester united",
+    "man city": "manchester city",
+    "spurs": "tottenham hotspur",
+    "tottenham": "tottenham hotspur",
+    "wolves": "wolverhampton wanderers",
+    "nottingham": "nottingham forest",
+    "west ham": "west ham united",
+    "newcastle": "newcastle united",
+    "bayern": "bayern munich",
+    "bayern munchen": "bayern munich",
+    "fc bayern munchen": "bayern munich",
+    "bvb": "borussia dortmund",
+    "dortmund": "borussia dortmund",
+    "leverkusen": "bayer leverkusen",
+    "gladbach": "borussia monchengladbach",
+    "inter": "inter milan",
+    "fc internazionale milano": "inter milan",
+    "milan": "ac milan",
+    "psg": "paris saint germain",
+}
+
 
 def _norm_team(name: str) -> str:
     ascii_text = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
     cleaned = ascii_text.lower()
-    cleaned = re.sub(r"\b(fc|cf|ac|sc|afc|sv|bv|ud|sd|cd|rcd|ss|as|us|club)\b", " ", cleaned)
     cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned)
-    return " ".join(cleaned.split())
+    cleaned = " ".join(cleaned.split())
+    if cleaned in TEAM_ALIASES:
+        return TEAM_ALIASES[cleaned]
+    cleaned = re.sub(r"\b(fc|cf|ac|sc|afc|sv|bv|ud|sd|cd|rcd|ss|as|us|rc|club|de)\b", " ", cleaned)
+    cleaned = " ".join(cleaned.split())
+    return TEAM_ALIASES.get(cleaned, cleaned)
 
 
 def _team_similarity(a: str, b: str) -> float:
@@ -35,8 +75,12 @@ def _team_similarity(a: str, b: str) -> float:
     if na == nb:
         return 1.0
     if min(len(na), len(nb)) >= 4 and (na in nb or nb in na):
-        return 0.88
+        return 0.90
     return SequenceMatcher(None, na, nb).ratio()
+
+
+def _best_name_similarity(candidates: list[str], target: str) -> float:
+    return max((_team_similarity(c, target) for c in candidates if c), default=0.0)
 
 
 def fetch_league_odds(api_key: str, league_code: str, timeout: float = 15.0) -> tuple[list[dict[str, Any]], str | None]:
@@ -65,15 +109,20 @@ def match_fixture_odds(
     home_team: str,
     away_team: str,
     events: list[dict[str, Any]],
+    home_aliases: list[str] | None = None,
+    away_aliases: list[str] | None = None,
 ) -> dict[str, float]:
     """Match a football-data fixture against The Odds API events and extract best decimal odds."""
+    home_names = [home_team, *(home_aliases or [])]
+    away_names = [away_team, *(away_aliases or [])]
+
     best_event: dict[str, Any] | None = None
     best_score = 0.0
 
     for ev in events:
         ev_home = ev.get("home_team", "")
         ev_away = ev.get("away_team", "")
-        score = (_team_similarity(home_team, ev_home) + _team_similarity(away_team, ev_away)) / 2.0
+        score = (_best_name_similarity(home_names, ev_home) + _best_name_similarity(away_names, ev_away)) / 2.0
         if score > best_score:
             best_score = score
             best_event = ev
@@ -85,7 +134,6 @@ def match_fixture_odds(
     ev_home = best_event.get("home_team", "")
     ev_away = best_event.get("away_team", "")
 
-    # Aggregate best available prices across returned EU bookmakers
     for bookmaker in best_event.get("bookmakers", []):
         for market in bookmaker.get("markets", []):
             key = market.get("key")

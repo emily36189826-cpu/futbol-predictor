@@ -38,11 +38,17 @@ async function loadHealth() {
   const res = await fetch("/api/health");
   const data = await res.json();
   const badge = document.getElementById("modeBadge");
+  const storageTag = data.storage === "postgres" ? "Cloud DB" : "Temporal";
   if (data.data_mode === "live") {
-    badge.textContent = `Fase 2 · ${data.live_fixtures} partidos reales`;
+    badge.textContent = `${data.live_fixtures} partidos reales · ${storageTag}`;
     badge.style.color = "#22c55e";
   } else {
-    badge.textContent = "Fase 2 · Demo (pulsa Sincronizar)";
+    badge.textContent = `Sin partidos cargados · ${storageTag}`;
+    badge.style.color = "#38bdf8";
+  }
+  if (data.odds_requests_remaining) {
+    document.getElementById("syncStatus").textContent =
+      `Cuotas disponibles este mes: ${data.odds_requests_remaining}. Los partidos guardados no gastan tokens al abrir la app.`;
   }
 }
 
@@ -53,26 +59,29 @@ async function syncSelectedLeague() {
 
   btn.disabled = true;
   btn.textContent = "Sincronizando...";
-  statusEl.textContent = "Consultando partidos, últimos 10 juegos, H2H, cuotas y noticias...";
+  statusEl.textContent = "Consultando hoy + 3 días, últimos 10 juegos, cuotas y noticias...";
 
   try {
     const res = await fetch("/api/sync", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ league_id: leagueId, max_fixtures: 3 }),
+      body: JSON.stringify({ league_id: leagueId, max_fixtures: 4, days_ahead: 3 }),
     });
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.detail || "No se pudo sincronizar la liga.");
+      throw new Error(data.detail || "No se pudo sincronizar.");
     }
 
     const quotaTxt = data.odds_requests_remaining
-      ? ` · Cuotas restantes este mes: ${data.odds_requests_remaining}`
+      ? ` · Cuotas restantes: ${data.odds_requests_remaining}`
+      : "";
+    const pendingTxt = data.pending_to_sync > 0
+      ? ` · Quedan ${data.pending_to_sync} partidos más en estos 3 días (pulsa de nuevo en 60s si quieres cargarlos).`
       : "";
     const warnTxt = data.warnings?.length ? ` · Avisos: ${data.warnings.join(" | ")}` : "";
-    statusEl.textContent = `Liga ${data.league_id}: ${data.synced_count} partidos reales sincronizados (de ${data.upcoming_found} próximos)${quotaTxt}${warnTxt}.`;
+    statusEl.textContent = `Sincronizados ${data.synced_count} partidos nuevos (de ${data.upcoming_found} próximos)${quotaTxt}${pendingTxt}${warnTxt}`;
 
-    document.getElementById("leagueFilter").value = data.synced_count > 0 ? leagueId : "";
+    document.getElementById("leagueFilter").value = leagueId === "ALL" ? "" : leagueId;
     await loadHealth();
     await loadBestBets();
     showToast(`Sincronizados ${data.synced_count} partidos reales.`);
@@ -81,7 +90,7 @@ async function syncSelectedLeague() {
     showToast(err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = "Sincronizar datos reales";
+    btn.textContent = "Sincronizar próximos 3 días";
   }
 }
 
@@ -116,7 +125,12 @@ async function loadBestBets() {
 function renderBestPicks() {
   const grid = document.getElementById("bestPicksGrid");
   if (!state.bestPicks.length) {
-    grid.innerHTML = '<div class="card muted">No hay opciones con los filtros seleccionados.</div>';
+    grid.innerHTML = `
+      <div class="card" style="grid-column: 1 / -1;">
+        <p class="muted" style="margin:0 0 12px;">No hay partidos cargados todavía para hoy y los próximos 3 días.</p>
+        <button type="button" class="btn-primary" onclick="syncSelectedLeague()">Cargar partidos reales (Hoy + 3 días)</button>
+      </div>
+    `;
     return;
   }
 
@@ -169,26 +183,41 @@ function renderBestPicks() {
 
 function renderFixtures() {
   const grid = document.getElementById("fixturesGrid");
+  if (!state.fixtures.length) {
+    grid.innerHTML = '<div class="card muted">Sin partidos en esta vista.</div>';
+    return;
+  }
   grid.innerHTML = state.fixtures
     .map((fx) => {
       const m = fx.markets;
+      const recsHtml = (fx.recommendations || [])
+        .map(
+          (r) =>
+            `<div class="pick-selection" style="margin-bottom:6px;padding:7px 10px;">
+              <div class="pick-market">${escapeHtml(r.market)} · ${r.model_prob}% ${r.market_odd ? `· Cuota ${r.market_odd}` : `(Justa ${r.fair_odd})`}</div>
+              <div class="pick-label" style="font-size:0.88rem;">${escapeHtml(r.selection)}</div>
+            </div>`
+        )
+        .join("");
+
       return `
         <article class="fixture-card">
           <div class="pick-top">
             <div>
               <span class="pill-league">${escapeHtml(fx.league_name)}</span>
-              <span class="pill-source ${fx.is_demo ? "demo" : "real"}">${fx.is_demo ? "DEMO" : "REAL"}</span>
+              <span class="pill-source real">REAL</span>
             </div>
             <span class="kickoff">${escapeHtml(fx.kickoff_iso)}</span>
           </div>
-          <div class="match-name" style="margin: 8px 0 4px;">
+          <div class="match-name" style="margin: 8px 0 6px;">
             ${escapeHtml(fx.home_team)} vs ${escapeHtml(fx.away_team)}
           </div>
-          <div class="muted" style="margin-bottom: 10px;">
+          ${recsHtml}
+          <div class="muted" style="margin: 6px 0 10px; font-size:0.78rem;">
             1X2: ${m["1x2"].home_win}% / ${m["1x2"].draw}% / ${m["1x2"].away_win}% · +2.5: ${m.totals.over_2_5}% · BTTS: ${m.btts.yes}%
           </div>
           <button class="btn-small" style="width:100%;" onclick="openFixtureModal(${fx.id})">
-            Abrir últimos 10 juegos, H2H y noticias
+            Ver últimos 10 juegos, H2H y noticias
           </button>
         </article>
       `;

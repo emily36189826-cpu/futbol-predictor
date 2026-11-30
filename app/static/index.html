@@ -33,8 +33,9 @@
       <div class="sync-bar card">
         <div class="sync-controls">
           <div class="filter-group">
-            <label for="syncLeagueSelect">Sincronizar liga con APIs reales</label>
+            <label for="syncLeagueSelect">Sincronizar ventana (Hoy + próximos 3 días)</label>
             <select id="syncLeagueSelect">
+              <option value="ALL">Todas las ligas (Hoy + 3 días)</option>
               <option value="PD">LaLiga (España)</option>
               <option value="PL">Premier League (Inglaterra)</option>
               <option value="BL1">Bundesliga (Alemania)</option>
@@ -42,10 +43,10 @@
               <option value="CL">Champions League (Europa)</option>
             </select>
           </div>
-          <button type="button" class="btn-sync" id="syncBtn">Sincronizar datos reales</button>
+          <button type="button" class="btn-sync" id="syncBtn">Sincronizar próximos 3 días</button>
         </div>
         <div class="muted sync-status" id="syncStatus">
-          Usa este botón para traer partidos, últimos 10 juegos, H2H, cuotas y noticias reales sin gastar cuota de más.
+          1 consulta general carga las ligas con partidos reales sin gastar tokens de más.
         </div>
       </div>
 

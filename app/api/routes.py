@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
-from app.db.database import get_connection
+from app.db.database import get_connection, is_postgres
 from app.models.poisson import (
     H2HMatchStat,
     TeamMatchStat,
@@ -18,7 +18,7 @@ from app.models.poisson import (
     estimate_expected_goals,
 )
 from app.services.football_data import FootballDataError
-from app.services.sync import sync_league
+from app.services.sync import get_sync_meta, sync_league
 
 router = APIRouter(prefix="/api", tags=["predictor"])
 
@@ -66,8 +66,9 @@ class UpdateHistoryStatusRequest(BaseModel):
 
 
 class SyncRequest(BaseModel):
-    league_id: str = Field(default="PD", min_length=2, max_length=10)
-    max_fixtures: int = Field(default=3, ge=1, le=5)
+    league_id: str = Field(default="ALL", min_length=2, max_length=10)
+    max_fixtures: int = Field(default=4, ge=1, le=8)
+    days_ahead: int = Field(default=3, ge=1, le=7)
 
 
 def _summarize_last_10(matches: list[dict[str, Any]]) -> dict[str, Any]:
@@ -103,7 +104,7 @@ def _summarize_last_10(matches: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _analyze_fixture_row(row: sqlite3.Row) -> dict[str, Any]:
+def _analyze_fixture_row(row: Any) -> dict[str, Any]:
     home_raw = json.loads(row["home_last_10_json"])
     away_raw = json.loads(row["away_last_10_json"])
     h2h_raw = json.loads(row["h2h_json"])
@@ -168,13 +169,18 @@ def _analyze_fixture_row(row: sqlite3.Row) -> dict[str, Any]:
 @router.get("/health")
 def health() -> dict[str, Any]:
     settings = get_settings()
+    meta = get_sync_meta()
     with get_connection() as conn:
-        live_count = conn.execute("SELECT COUNT(*) FROM fixtures WHERE is_demo = 0").fetchone()[0]
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM fixtures WHERE is_demo = 0").fetchone()
+        live_count = row["cnt"] if isinstance(row, dict) else row[0]
     return {
         "status": "ok",
-        "phase": 2,
-        "data_mode": "live" if live_count > 0 else "demo",
+        "phase": 3,
+        "storage": "postgres" if is_postgres() else "sqlite",
+        "data_mode": "live" if live_count > 0 else "empty",
         "live_fixtures": live_count,
+        "last_sync_at": meta.get("last_sync_at"),
+        "odds_requests_remaining": meta.get("odds_requests_remaining"),
         "keys_configured": {
             "football_data": bool(settings.football_data_api_key),
             "the_odds_api": bool(settings.the_odds_api_key),
@@ -186,7 +192,11 @@ def health() -> dict[str, Any]:
 @router.post("/sync")
 def sync_real_data(payload: SyncRequest) -> dict[str, Any]:
     try:
-        return sync_league(payload.league_id, max_fixtures=payload.max_fixtures)
+        return sync_league(
+            payload.league_id,
+            max_fixtures=payload.max_fixtures,
+            days_ahead=payload.days_ahead,
+        )
     except (FootballDataError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -204,15 +214,22 @@ def list_leagues() -> list[dict[str, Any]]:
 def get_best_bets(
     league_id: str | None = Query(default=None),
     market: str | None = Query(default=None),
+    days: int = Query(default=3, ge=1, le=14),
 ) -> dict[str, Any]:
+    today_str = date.today().isoformat()
+    end_str = (date.today() + timedelta(days=days + 1)).isoformat()
+
     query = """
         SELECT f.*, l.name AS league_name
         FROM fixtures f
         JOIN leagues l ON l.id = f.league_id
+        WHERE f.is_demo = 0
+          AND f.kickoff_iso >= ?
+          AND f.kickoff_iso < ?
     """
-    params: list[Any] = []
+    params: list[Any] = [today_str, end_str]
     if league_id:
-        query += " WHERE f.league_id = ?"
+        query += " AND f.league_id = ?"
         params.append(league_id)
     query += " ORDER BY f.kickoff_iso ASC"
 
@@ -249,7 +266,7 @@ def get_best_bets(
     )
 
     return {
-        "best_picks": best_picks[:12],
+        "best_picks": best_picks[:16],
         "fixtures": [
             {
                 "id": fx["id"],
@@ -261,6 +278,7 @@ def get_best_bets(
                 "is_demo": fx["is_demo"],
                 "expected_goals": fx["expected_goals"],
                 "markets": fx["markets"],
+                "recommendations": fx["recommendations"],
                 "top_pick": fx["recommendations"][0] if fx["recommendations"] else None,
             }
             for fx in fixtures
@@ -349,7 +367,7 @@ def get_history() -> dict[str, Any]:
 @router.post("/history", status_code=201)
 def save_history(payload: SaveHistoryRequest) -> dict[str, Any]:
     with get_connection() as conn:
-        cur = conn.execute(
+        new_id = conn.insert_returning_id(
             """
             INSERT INTO prediction_history (
                 league_name, home_team, away_team, market, selection,
@@ -368,7 +386,6 @@ def save_history(payload: SaveHistoryRequest) -> dict[str, Any]:
                 payload.notes,
             ),
         )
-        new_id = cur.lastrowid
     return {"id": new_id, "status": "pending"}
 
 

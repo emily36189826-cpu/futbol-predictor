@@ -229,12 +229,18 @@ def _evaluate_recommendations(
     probs: dict[str, tuple[str, str, float]],
     odds: dict[str, float],
 ) -> list[dict[str, Any]]:
-    """Rank betting options by expected value (when odds exist) and probability."""
-    evaluated: list[dict[str, Any]] = []
+    """Return 2 complementary, non-contradictory picks: 1 Result + 1 Goals/BTTS."""
+    result_keys = ("home", "draw", "away", "1x", "x2", "12")
+    goals_keys = ("over_2_5", "under_2_5", "btts_yes", "btts_no")
 
-    for key, (market_group, label, prob) in probs.items():
+    p_home = probs["home"][2]
+    p_away = probs["away"][2]
+    clear_favorite = max(p_home, p_away) >= 0.50
+
+    def build_candidate(key: str) -> dict[str, Any] | None:
+        market_group, label, prob = probs[key]
         if prob <= 0.01:
-            continue
+            return None
         fair_odd = round(1.0 / prob, 2)
         market_odd = odds.get(key)
         has_odd = market_odd is not None and market_odd > 1.01
@@ -243,40 +249,55 @@ def _evaluate_recommendations(
             implied_prob = 1.0 / float(market_odd)
             edge = prob - implied_prob
             ev = prob * float(market_odd) - 1.0
-            # Filter out longshots (<35%) unless very strong value, prioritize balanced picks
-            score = ev * 100.0 + (prob * 25.0)
+            score = ev * 100.0 + (prob * 20.0)
         else:
             implied_prob = None
             edge = None
             ev = None
-            score = prob * 100.0
+            if key == "12":
+                # Avoid noisy "12" pick when no market odd proves positive value
+                return None
+            if key in ("1x", "x2") and clear_favorite:
+                # Let clear 1X2 favorites win when there is no Double Chance odd
+                score = prob * 65.0
+            elif key in ("home", "away") and clear_favorite:
+                score = prob * 100.0 + 15.0
+            else:
+                score = prob * 100.0
 
-        confidence = _confidence_label(prob, ev)
+        return {
+            "key": key,
+            "market": market_group,
+            "selection": label,
+            "model_prob": round(prob * 100, 1),
+            "fair_odd": fair_odd,
+            "market_odd": round(float(market_odd), 2) if has_odd else None,
+            "implied_prob": round(implied_prob * 100, 1) if implied_prob is not None else None,
+            "edge_pct": round(edge * 100, 1) if edge is not None else None,
+            "ev_pct": round(ev * 100, 1) if ev is not None else None,
+            "confidence": _confidence_label(prob, ev),
+            "_score": score,
+        }
 
-        evaluated.append(
-            {
-                "key": key,
-                "market": market_group,
-                "selection": label,
-                "model_prob": round(prob * 100, 1),
-                "fair_odd": fair_odd,
-                "market_odd": round(float(market_odd), 2) if has_odd else None,
-                "implied_prob": round(implied_prob * 100, 1) if implied_prob is not None else None,
-                "edge_pct": round(edge * 100, 1) if edge is not None else None,
-                "ev_pct": round(ev * 100, 1) if ev is not None else None,
-                "confidence": confidence,
-                "_score": score,
-            }
-        )
+    def pick_best(keys: tuple[str, ...]) -> dict[str, Any] | None:
+        items = [c for k in keys if (c := build_candidate(k)) is not None]
+        if not items:
+            return None
+        viable = [c for c in items if c["model_prob"] >= 38.0]
+        pool = viable if viable else items
+        pool.sort(key=lambda item: item["_score"], reverse=True)
+        winner = pool[0]
+        winner.pop("_score", None)
+        return winner
 
-    # Prefer realistic picks (>= 38% model prob) when ranking top options
-    viable = [item for item in evaluated if item["model_prob"] >= 38.0]
-    pool = viable if viable else evaluated
-    pool.sort(key=lambda item: item["_score"], reverse=True)
-
-    for item in pool:
-        item.pop("_score", None)
-    return pool[:4]
+    picks: list[dict[str, Any]] = []
+    best_result = pick_best(result_keys)
+    best_goals = pick_best(goals_keys)
+    if best_result:
+        picks.append(best_result)
+    if best_goals:
+        picks.append(best_goals)
+    return picks
 
 
 def _confidence_label(prob: float, ev: float | None) -> str:
