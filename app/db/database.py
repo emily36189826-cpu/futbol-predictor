@@ -11,21 +11,35 @@ from typing import Any, Iterator
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = BASE_DIR / "data" / "futbol.db"
+_INITIALIZED_PATHS: set[str] = set()
 
 
 def get_db_path() -> Path:
-    """Return configured SQLite path (allows override via DB_PATH env var)."""
+    """Return configured SQLite path (env override, /tmp on Vercel, or local data dir)."""
     override = os.getenv("DB_PATH")
-    return Path(override) if override else DEFAULT_DB_PATH
+    if override:
+        return Path(override)
+    if os.getenv("VERCEL"):
+        return Path("/tmp/futbol.db")
+    return DEFAULT_DB_PATH
+
+
+def _open_connection(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
 @contextmanager
 def get_connection() -> Iterator[sqlite3.Connection]:
-    """Yield a SQLite connection with row_factory set to sqlite3.Row."""
+    """Yield a SQLite connection, ensuring schema and seed data exist."""
     db_path = get_db_path()
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
+    path_key = str(db_path)
+    if path_key not in _INITIALIZED_PATHS or not db_path.exists():
+        init_db()
+
+    conn = _open_connection(db_path)
     try:
         yield conn
         conn.commit()
@@ -35,7 +49,9 @@ def get_connection() -> Iterator[sqlite3.Connection]:
 
 def init_db() -> None:
     """Create tables if needed and seed initial demo fixtures when empty."""
-    with get_connection() as conn:
+    db_path = get_db_path()
+    conn = _open_connection(db_path)
+    try:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS leagues (
@@ -88,6 +104,10 @@ def init_db() -> None:
         existing = conn.execute("SELECT COUNT(*) FROM leagues").fetchone()[0]
         if existing == 0:
             _seed_demo_data(conn)
+        conn.commit()
+        _INITIALIZED_PATHS.add(str(db_path))
+    finally:
+        conn.close()
 
 
 def _seed_demo_data(conn: sqlite3.Connection) -> None:

@@ -155,3 +155,12 @@ def test_odds_matching_and_sync_endpoint(tmp_path: Path, monkeypatch) -> None:
         assert res_sync.status_code == 200
         assert res_sync.json()["synced_count"] == 2
 
+
+def test_vercel_db_path_resolution(monkeypatch) -> None:
+    from app.db.database import get_db_path
+
+    monkeypatch.delenv("DB_PATH", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    assert get_db_path() == Path("/tmp/futbol.db")
+
+
