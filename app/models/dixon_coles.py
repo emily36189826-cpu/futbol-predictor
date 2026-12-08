@@ -35,10 +35,10 @@ LIGA_ALIAS = {
     "ligue 1": "ligue_1",
     "ligue1": "ligue_1",
     "f1": "ligue_1",
-    # NOTA: la Champions NO usa el combinado europeo.
-    # Los equipos pequeños (Sabah FK, Viking...) no están en la base y
-    # producían xG irreales. Es más honesto usar el modelo de forma reciente.
-    # Se activará cuando haya datos reales de Champions.
+    "champions league": "europa",
+    "champions": "europa",
+    "uefa champions league": "europa",
+    "cl": "europa",
 }
 
 # Nombre "humano" (el que escribe el usuario) -> nombre interno de los datos
@@ -66,6 +66,7 @@ EQUIPO_ALIAS = {
     "valencia cf": "Valencia", "valencia": "Valencia",
     "villarreal cf": "Villarreal", "villarreal": "Villarreal",
     "real madrid": "Real Madrid", "fc barcelona": "Barcelona", "barcelona": "Barcelona",
+    "barça": "Barcelona", "barca": "Barcelona", "fcb": "Barcelona",
     # Premier League
     "manchester united": "Man United", "man united": "Man United", "man utd": "Man United",
     "manchester city": "Man City", "man city": "Man City",
@@ -202,6 +203,9 @@ def goles_esperados(
 
     eq_local = _equipo(local, liga)
     eq_visita = _equipo(visita, liga)
+    # Si CUALQUIERA de los dos equipos no está en la base, NO predecimos.
+    # Devolvemos None para que la app use la forma real del equipo.
+    # Así nunca inventamos xG para equipos desconocidos (Sabah FK, Viking...).
     if not eq_local or not eq_visita:
         return None
 
