@@ -35,10 +35,10 @@ LIGA_ALIAS = {
     "ligue 1": "ligue_1",
     "ligue1": "ligue_1",
     "f1": "ligue_1",
-    "champions league": "europa",
-    "champions": "europa",
-    "uefa champions league": "europa",
-    "cl": "europa",
+    # NOTA: la Champions NO usa el combinado europeo.
+    # Los equipos pequeños (Sabah FK, Viking...) no están en la base y
+    # producían xG irreales. Es más honesto usar el modelo de forma reciente.
+    # Se activará cuando haya datos reales de Champions.
 }
 
 # Nombre "humano" (el que escribe el usuario) -> nombre interno de los datos
