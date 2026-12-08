@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.db.database import get_connection, is_postgres
+from app.models.dixon_coles import goles_esperados
 from app.models.poisson import (
     H2HMatchStat,
     TeamMatchStat,
@@ -138,13 +139,21 @@ def _analyze_fixture_row(row: Any) -> dict[str, Any]:
     news_home = sum(float(n.get("home_delta", 0.0)) for n in news_raw)
     news_away = sum(float(n.get("away_delta", 0.0)) for n in news_raw)
 
-    lam_home, lam_away = estimate_expected_goals(
-        home_last_10=home_stats,
-        away_last_10=away_stats,
-        h2h_matches=h2h_stats,
-        news_impact_home=news_home,
-        news_impact_away=news_away,
-    )
+    # --- Modelo Dixon-Coles (3 temporadas de datos reales) ---
+    dc = goles_esperados(row["league_name"], row["home_team"], row["away_team"])
+    if dc is not None:
+        lam_home, lam_away = dc
+        lam_home = max(0.25, min(4.0, lam_home + news_home))
+        lam_away = max(0.25, min(4.0, lam_away + news_away))
+    else:
+        lam_home, lam_away = estimate_expected_goals(
+            home_last_10=home_stats,
+            away_last_10=away_stats,
+            h2h_matches=h2h_stats,
+            news_impact_home=news_home,
+            news_impact_away=news_away,
+        )
+    # --- fin Dixon-Coles ---
     analysis = compute_match_probabilities(lam_home, lam_away, odds=odds_raw)
 
     return {
@@ -320,13 +329,22 @@ def analyze_custom_match(payload: CustomAnalyzeRequest) -> dict[str, Any]:
         H2HMatchStat(m["home_team_goals"], m["away_team_goals"]) for m in h2h_raw
     ]
 
-    lam_home, lam_away = estimate_expected_goals(
-        home_last_10=home_stats,
-        away_last_10=away_stats,
-        h2h_matches=h2h_stats,
-        news_impact_home=payload.news_impact_home,
-        news_impact_away=payload.news_impact_away,
-    )
+    # --- Modelo Dixon-Coles (3 temporadas de datos reales) ---
+    # Si liga y equipos existen usa sus fuerzas; si no, Poisson de forma.
+    dc = goles_esperados(payload.league_name, payload.home_team, payload.away_team)
+    if dc is not None:
+        lam_home, lam_away = dc
+        lam_home = max(0.25, min(4.0, lam_home + payload.news_impact_home))
+        lam_away = max(0.25, min(4.0, lam_away + payload.news_impact_away))
+    else:
+        lam_home, lam_away = estimate_expected_goals(
+            home_last_10=home_stats,
+            away_last_10=away_stats,
+            h2h_matches=h2h_stats,
+            news_impact_home=payload.news_impact_home,
+            news_impact_away=payload.news_impact_away,
+        )
+    # --- fin Dixon-Coles ---
     analysis = compute_match_probabilities(lam_home, lam_away, odds=payload.odds)
 
     return {
@@ -336,6 +354,7 @@ def analyze_custom_match(payload: CustomAnalyzeRequest) -> dict[str, Any]:
         "home_summary": _summarize_last_10(home_raw),
         "away_summary": _summarize_last_10(away_raw),
         "news_note": payload.news_note,
+        "model_used": "dixon_coles" if dc is not None else "poisson_forma",
         **analysis,
     }
 
